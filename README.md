@@ -6,6 +6,8 @@ Each person gets their own profile, with their own clothes, photos, sizes, calen
 
 Free to use. No API keys come with it: you connect your own AI account, or use it without one.
 
+**[Step-by-step guide in English and Tamil](https://jarviszomine.github.io/closet/)** ([PDF](docs/Closet_App_Guide_English_Tamil.pdf))
+
 ## Install
 
 You need a Mac with macOS 14 or newer, [Node.js](https://nodejs.org) 24 or newer, and Apple's command line tools (`xcode-select --install`).
