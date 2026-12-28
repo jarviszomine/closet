@@ -1,0 +1,21 @@
+{
+  "name": "closet",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "node-ical": "^0.27.7",
+    "web-push": "^4.0.0"
+  },
+  "optionalDependencies": {
+    "@openai/codex": "0.180.0"
+  },
+  "description": "A personal dresser that runs on your own Mac",
+  "engines": {
+    "node": ">=24"
+  }
+}

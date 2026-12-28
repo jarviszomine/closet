@@ -1,0 +1,50 @@
+import './setup.js'
+import test from 'node:test'; import assert from 'node:assert/strict'; import http from 'node:http'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url'
+import { answer, draw, checkKey, claudeReady, codexReady, codexLogin, stopAll, openLane, BASE, AiUnavailable } from '../src/providers.js'; import { tagItem } from '../src/ai.js'
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'closet-ai-t-')), here = f => fileURLToPath(new URL(f, import.meta.url)), log = path.join(dir, 'call.json'), img = path.join(dir, 'a.png'), out = path.join(dir, 'out.png'), home = path.join(dir, 'home'); fs.copyFileSync(here('./shirt.png'), img); fs.mkdirSync(home)
+const S = { type: 'object', properties: { ok: { type: 'boolean' } } }, req = { instructions: 'Be kind.', schema: S, messages: [{ role: 'user', text: 'one' }, { role: 'assistant', text: 'two' }, { role: 'user', text: 'three', images: [img] }] }, pic = { prompt: 'Dress them', images: [img, img], out }
+const fails = (p, re) => assert.rejects(p, e => e instanceof AiUnavailable && re.test(e.reason) || assert.fail(`${e.reason || e.stack}`)), as = async (m, f) => { process.env.FAKE = m; try { return await f() } finally { delete process.env.FAKE } }
+const cx = { provider: 'chatgpt', home, lane: 1, cmd: [process.execPath, here('./fake-codex.mjs'), log] }, called = () => JSON.parse(fs.readFileSync(log))
+process.env.OPENAI_API_KEY = 'x'; process.env.CODEX_API_KEY = 'x'; process.env.CLAUDE_CODE_OAUTH_TOKEN = 'x'; process.env.ANTHROPIC_API_KEY = 'y'
+test('no connection: a plain reason, never someone else’s AI', async () => { for (const c of [null, undefined, {}]) { await fails(answer(c, req), /No AI is connected/); await fails(draw(c, pic), /^Connect ChatGPT/) } })
+test('ChatGPT answers with that person’s sign-in, no tools, and nothing private in the process list', async () => {
+  assert.deepEqual(await answer(cx, req), { ok: true }); const c = called(), off = c.argv.filter((a, i) => c.argv[i - 1] === '--disable')
+  assert.equal(c.home, home); assert.deepEqual(c.env, ['CODEX_HOME']); assert.deepEqual(c.schema, S); assert.match(c.input, /Be kind[^]*one[^]*two[^]*three/); assert.ok(!c.argv.join().includes('three') && !c.argv.join().includes('kind')); for (const t of ['shell_tool', 'unified_exec', 'view_image', 'apps', 'memories', 'code_mode_host', 'image_generation']) assert.ok(off.includes(t), t); for (const t of ['--ephemeral', '--ignore-user-config']) assert.ok(c.argv.includes(t)); assert.equal(c.argv[c.argv.indexOf('-i') + 1], img)
+})
+test('ChatGPT draws, and leaves no picture behind', async () => { await draw(cx, pic); assert.equal(fs.readFileSync(out, 'utf8'), 'PIC'); assert.deepEqual(fs.readdirSync(path.join(home, 'generated_images')), []); assert.ok(called().argv.includes('shell_tool')); await as('refuse', () => fails(draw(cx, pic), /would not make this picture/)) })
+test('every ChatGPT failure has a plain reason', async () => {
+  await as('limit', () => fails(answer(cx, req), /reached its limit/)); await as('out', () => fails(answer(cx, req), /sign-in has ended/)); await as('junk', () => fails(answer(cx, req), /could not read/)); await as('hang', () => fails(answer(cx, req, 700), /too long/)); await fails(answer({ ...cx, cmd: ['/nope'] }, req), /not installed/)
+  await as('hang', async () => { const p = fails(answer(cx, req), /could not be reached/), t = Date.now(); await new Promise(r => setTimeout(r, 300)); await stopAll(1); await p; assert.ok(Date.now() - t < 3000) }); await fails(answer(cx, req), /being deleted/); await fails(answer({ provider: 'gemini', key: 'G', text: 't', lane: 1 }, req), /being deleted/); openLane(1); assert.deepEqual(await answer(cx, req), { ok: true }) // deleting a profile stops its work
+})
+test('ChatGPT sign-in shows OpenAI’s link and code', async () => {
+  const l = codexLogin(cx); while (l.state === 'starting') await new Promise(r => setTimeout(r, 20)); assert.deepEqual([l.state, l.url, l.code], ['waiting', 'https://auth.openai.com/codex/device', 'ABCD-12345']); assert.equal(await l.finished, 'done'); assert.equal(await codexReady(home, cx), true); await as('out', async () => assert.equal(await codexReady(home, cx), false)); assert.equal(await codexReady('/nowhere', cx), false)
+  await as('hang', async () => { const h = codexLogin(cx); h.stop(); assert.equal(await h.finished, 'stopped') })
+})
+test('Claude is called with no tools, no saved session and no borrowed login', async () => {
+  const cl = { provider: 'claude', lane: 1, cmd: [process.execPath, here('./fake-claude.mjs'), log] }; assert.deepEqual(await answer(cl, req), { ok: true })
+  const c = called(), v = f => c.argv[c.argv.indexOf(f) + 1]; assert.deepEqual(c.env, []); assert.equal(v('--tools'), ''); assert.equal(v('--setting-sources'), ''); assert.ok(c.argv.includes('--no-session-persistence')); assert.equal(c.input.message.content[0].type, 'image'); assert.match(c.input.message.content[1].text, /one[^]*two[^]*three/); assert.ok(!c.argv.join().includes('three'))
+  process.env.FAKE_OUT = '1'; await fails(answer(cl, req), /not signed in/); assert.equal(await claudeReady({ cmd: cl.cmd.slice(0, 2) }), false); delete process.env.FAKE_OUT
+})
+// Gemini and OpenRouter: a local stand-in that keeps to their published request and answer shapes.
+let reply, hits = []; const srv = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).on('end', () => { hits.push({ url: q.url, key: q.headers['x-goog-api-key'] || q.headers.authorization, body: b && JSON.parse(b) }); const [c, j] = reply(q.url); r.writeHead(c, { 'content-type': 'application/json' }); r.end(JSON.stringify(j)) }) }); await new Promise(r => srv.listen(0, '127.0.0.1', r)); test.after(() => srv.close()); BASE.gemini = BASE.openrouter = `http://127.0.0.1:${srv.address().port}`
+const PNG = Buffer.from('PNGDATA').toString('base64'), g = { provider: 'gemini', key: 'G', text: 'gt', image: 'gi', lane: 1 }, o = { provider: 'openrouter', key: 'O', text: 'ot', image: 'oi', lane: 1 }
+test('Gemini: key in a header, photo inline, schema enforced, picture saved', async () => {
+  hits = []; reply = u => [200, { candidates: [{ content: { parts: u.includes('/gi:') ? [{ inlineData: { mimeType: 'image/png', data: PNG } }] : [{ text: 'hm', thought: true }, { text: '{"ok":' }, { text: 'true}' }] } }] }]
+  assert.deepEqual(await answer(g, req), { ok: true }); const h = hits[0]; assert.equal(h.url, '/models/gt:generateContent'); assert.equal(h.key, 'G'); assert.deepEqual(h.body.contents.map(c => c.role), ['user', 'model', 'user']); assert.ok(h.body.contents[2].parts[1].inlineData.data.length > 50); assert.deepEqual(h.body.generationConfig, { responseMimeType: 'application/json', responseJsonSchema: S }); assert.equal(h.body.systemInstruction.parts[0].text, 'Be kind.')
+  await draw(g, pic); assert.equal(fs.readFileSync(out, 'utf8'), 'PNGDATA'); assert.equal(hits[1].body.contents[0].parts.length, 3); assert.equal(hits[1].body.generationConfig.imageConfig.aspectRatio, '2:3')
+})
+test('OpenRouter: strict answers, private providers only, picture saved', async () => {
+  hits = []; reply = u => [200, u === '/images' ? { created: 1, data: [{ b64_json: PNG }] } : { choices: [{ message: { content: '{"ok":true}' } }] }]
+  assert.deepEqual(await answer(o, req), { ok: true }); const h = hits[0]; assert.equal(h.key, 'Bearer O'); assert.equal(h.body.messages[0].role, 'system'); assert.match(h.body.messages[3].content[1].image_url.url, /^data:image\/png;base64,/); assert.deepEqual(h.body.provider, { data_collection: 'deny', require_parameters: true }); assert.equal(h.body.response_format.json_schema.strict, true)
+  await draw(o, pic); assert.equal(fs.readFileSync(out, 'utf8'), 'PNGDATA'); assert.equal(hits[1].body.input_references.length, 2); assert.equal(hits[1].body.provider.data_collection, 'deny')
+})
+test('key trouble is explained in plain words', async () => {
+  for (const [c, code, e, re] of [[g, 400, { status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' }, /did not accept/], [g, 429, { status: 'RESOURCE_EXHAUSTED' }, /billing/], [o, 401, { message: 'No auth' }, /did not accept/], [o, 402, { message: 'Insufficient credits' }, /no credit/], [o, 404, { message: 'No endpoints found matching your data policy' }, /privacy/], [o, 500, {}, /returned an error/]]) { reply = () => [code, { error: { code, ...e } }]; await fails(answer(c, req), re) }
+  reply = () => [200, { promptFeedback: { blockReason: 'SAFETY' } }]; await fails(draw(g, pic), /would not make/); await fails(answer(g, req), /would not answer/); reply = () => [200, { error: { code: 402, message: 'x' } }]; await fails(answer(o, req), /no credit/)
+})
+test('connecting a key picks models that key can use', async () => {
+  reply = () => [200, { models: [{ name: 'models/gemini-9-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-3.1-flash-image', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['embedContent'] }] }]; assert.deepEqual(await checkKey('gemini', 'G'), { text: 'gemini-9-flash', image: 'gemini-3.1-flash-image' })
+  hits = []; const m = (id, more) => ({ id, architecture: { input_modalities: ['text', 'image'] }, ...more }); reply = u => [200, { data: u === '/models' ? [m('google/gemini-3.1-flash-lite', { supported_parameters: ['structured_outputs'] }), m('google/gemini-3.5-flash-lite', { supported_parameters: [] })] : u === '/key' ? {} : [m('google/gemini-3.1-flash-image')] }]; assert.deepEqual(await checkKey('openrouter', 'O'), { text: 'google/gemini-3.1-flash-lite', image: 'google/gemini-3.1-flash-image' }); assert.deepEqual(hits.filter(h => h.key).map(h => h.url), ['/key'])
+  reply = () => [401, { error: { code: 401 } }]; await fails(checkKey('openrouter', 'O'), /did not accept/)
+})
+test('unknown type refused', async () => { reply = () => [200, { choices: [{ message: { content: '{"type":"cape","pattern":"plain"}' } }] }]; await assert.rejects(tagItem(img, o), AiUnavailable) })
