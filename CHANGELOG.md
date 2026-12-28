@@ -50,4 +50,3 @@ Closet used to run only on a Mac. It now also installs on Ubuntu, Raspberry Pi a
 
 - Opened by IP, browsers block the in-app camera, alerts and offline use. Choosing photos works. Use Tailscale for the rest.
 - WSL stops soon after its last window closes, and Closet stops with it.
-- The PDF and web guide in `docs/` still describe only the Mac.
