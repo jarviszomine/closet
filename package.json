@@ -14,7 +14,7 @@
   "optionalDependencies": {
     "@openai/codex": "0.180.0"
   },
-  "description": "A personal dresser that runs on your own Mac",
+  "description": "A personal dresser that runs on your own computer",
   "engines": {
     "node": ">=24"
   }

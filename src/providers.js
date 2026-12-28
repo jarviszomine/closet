@@ -1,9 +1,9 @@
 // The only code that talks to an AI. Each caller is given one person's connection, and never falls back to anyone else's.
-import { spawn, execFile } from 'node:child_process'; import { promisify } from 'node:util'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url'
+import { spawn, execFile } from 'node:child_process'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url'; import { shrink } from './images.js'
 export class AiUnavailable extends Error { constructor(reason) { super(reason); this.reason = reason } }
 export const NAMES = { chatgpt: 'ChatGPT', gemini: 'Gemini', openrouter: 'OpenRouter', claude: 'Claude' }, DRAWS = ['chatgpt', 'gemini', 'openrouter']
 export const BASE = { gemini: 'https://generativelanguage.googleapis.com/v1beta', openrouter: 'https://openrouter.ai/api/v1' }
-const TYPE = { '.png': 'image/png', '.jpg': 'image/jpeg' }, run = promisify(execFile), no = r => new AiUnavailable(r)
+const TYPE = { '.png': 'image/png', '.jpg': 'image/jpeg' }, no = r => new AiUnavailable(r)
 const WONT = n => `${n} would not make this picture. Try a different photo of yourself, fully clothed and facing the camera.`
 
 // Programs started for each profile, so deleting a profile can stop them first.
@@ -36,7 +36,7 @@ async function codex({ home, lane, cmd = CODEX }, { prompt, images = [], schema,
     if (schema) { const f = path.join(tmp, 'schema.json'); fs.writeFileSync(f, JSON.stringify(schema)); a.push('--output-schema', f) }
     const r = await collect(start(lane, cmd[0], [...a, '-'], { cwd: tmp, env: codexEnv(home) }), prompt, timeout), ev = lines(r.out || ''), text = ev.filter(e => e.item?.type === 'agent_message' && e.type === 'item.completed').at(-1)?.item.text || ''
     thread = ev.find(e => e.type === 'thread.started')?.thread_id; if (!/^[\w-]{20,60}$/.test(thread || '')) thread = null
-    if (r.missing) throw no('The ChatGPT connector is not installed. Run ./install.sh again.')
+    if (r.missing) throw no('The ChatGPT connector is not installed. Run the Closet installer again.')
     if (r.late) throw no(out ? 'ChatGPT took too long to make the picture. Try again.' : 'ChatGPT took too long to answer.')
     const bad = `${ev.filter(e => e.type === 'error' || e.type === 'turn.failed').map(e => e.message || e.error?.message).join(' ')} ${r.code ? r.err : ''}`
     if (r.code || !ev.some(e => e.type === 'turn.completed')) throw no(/usage limit|rate.?limit|429|quota/i.test(bad) ? 'Your ChatGPT plan has reached its limit for now.' : /not logged in|log ?in|sign ?in|401|unauthor|refresh token/i.test(bad) ? 'Your ChatGPT sign-in has ended. Connect it again in You.' : 'ChatGPT could not be reached.')
@@ -63,9 +63,9 @@ const CLAUDE = () => [['.npm-global/bin/claude', '.local/bin/claude', '.claude/l
 async function claude({ lane, cmd = CLAUDE() }, { instructions, messages, schema }, timeout) {
   const last = messages.at(-1), past = talk(messages.slice(0, -1)), content = [...(last.images || []).map(f => ({ type: 'image', source: { type: 'base64', media_type: TYPE[path.extname(f)], data: fs.readFileSync(f).toString('base64') } })), { type: 'text', text: past ? `${past}\n\nPerson: ${last.text}` : last.text }]
   const r = await collect(start(lane, cmd[0], [...cmd.slice(1), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', 'sonnet', '--tools', '', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt', instructions, '--json-schema', JSON.stringify(schema)], { cwd: os.tmpdir(), env: claudeEnv() }), JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n', timeout)
-  if (r.missing) throw no('Claude is not installed on this Mac.'); if (r.late) throw no('Claude took too long to answer.')
+  if (r.missing) throw no('Claude is not installed on this computer.'); if (r.late) throw no('Claude took too long to answer.')
   const e = lines(r.out).findLast(x => x.type === 'result'); if (e && !e.is_error && e.structured_output) return e.structured_output
-  const why = `${e?.result || ''} ${r.err}`; throw no(/log ?in|auth|credential|401/i.test(why) ? 'Claude is not signed in on this Mac.' : /limit|429/i.test(why) ? 'Your Claude plan has reached its limit for now.' : 'Claude could not answer.')
+  const why = `${e?.result || ''} ${r.err}`; throw no(/log ?in|auth|credential|401/i.test(why) ? 'Claude is not signed in on this computer.' : /limit|429/i.test(why) ? 'Your Claude plan has reached its limit for now.' : 'Claude could not answer.')
 }
 export const claudeReady = ({ cmd = CLAUDE() } = {}) => new Promise(res => execFile(cmd[0], [...cmd.slice(1), 'auth', 'status'], { env: claudeEnv(), timeout: 15000 }, (_, out) => { try { res(JSON.parse(out).loggedIn === true) } catch { res(false) } }))
 
@@ -80,7 +80,7 @@ async function http(who, key, p, body, timeout = 90000, lane) {
 }
 /** Photos are made small enough to send. */
 async function data(file) {
-  let f = file, tmp; if (fs.statSync(file).size > 9e5) { tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'closet-ai-')), 'p' + path.extname(file)); await run('/usr/bin/sips', ['-Z', '1100', file, '--out', tmp]); f = tmp }
+  let f = file, tmp; if (fs.statSync(file).size > 9e5) { tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'closet-ai-')), 'p' + path.extname(file)); await shrink(file, tmp, 1100); f = tmp }
   try { return { type: TYPE[path.extname(file)] || 'image/jpeg', b64: fs.readFileSync(f).toString('base64') } } finally { if (tmp) fs.rmSync(path.dirname(tmp), { recursive: true, force: true }) }
 }
 const inline = async f => { const d = await data(f); return { inlineData: { mimeType: d.type, data: d.b64 } } }, link = async f => { const d = await data(f); return { type: 'image_url', image_url: { url: `data:${d.type};base64,${d.b64}` } } }

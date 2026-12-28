@@ -11,7 +11,7 @@ export function choose(id, name = '') { pid = id; sessionStorage.setItem('closet
 export const myName = () => sessionStorage.getItem('closet-name') || ''
 /** A path starting with / is shared by everyone; any other belongs to the chosen person. */
 const urlOf = (path, who) => path.startsWith('/') ? '/api' + path : `/api/p/${who}/${path}`
-export class Offline extends Error { constructor() { super('Your Mac cannot be reached. Turn on Tailscale and check the Mac is awake.') } }
+export class Offline extends Error { constructor() { super('Your computer cannot be reached. Turn on Tailscale and check the computer is awake.') } }
 export async function api(path, body, method, who = pid) {
   const signal = AbortSignal.timeout(path === 'today/wear' ? 8000 : 200000)
   const raw = body instanceof Blob; let r
@@ -34,6 +34,6 @@ export const minis = items => h('div', { class: 'minis' }, items.map(i => h('a',
 export const TYPE = { top: 'Tops', layer: 'Layers', jacket: 'Jackets', trousers: 'Trousers and skirts', dress: 'Dresses', shoes: 'Shoes', accessory: 'Accessories' }
 export const ONE = { top: 'Top', layer: 'Layer (hoodie, overshirt, jumper)', jacket: 'Jacket or coat', trousers: 'Trousers, shorts or skirt', dress: 'Dress, jumpsuit or saree', shoes: 'Shoes', accessory: 'Accessory' }
 export const day = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long' })
-export const today = () => { const timeZone = localStorage.getItem('closet-tz') || undefined; try { return new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date()) } catch { return new Intl.DateTimeFormat('en-CA').format(new Date()) } } // the Mac's day, wherever the phone is
+export const today = () => { const timeZone = localStorage.getItem('closet-tz') || undefined; try { return new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date()) } catch { return new Intl.DateTimeFormat('en-CA').format(new Date()) } } // the computer's day, wherever the phone is
 export const uploadFile = accept => (label, onfiles, multiple, look = 'solid') => h('span', { class: 'file ' + look }, label, h('input', { type: 'file', accept, multiple, 'aria-label': label, onchange: e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) onfiles(f) } }))
 export const photoButton = uploadFile('image/*')

@@ -1,7 +1,6 @@
 // Shows an outfit on the person's own photo. Only that photo and the clothes photos go to the AI they connected.
-import { execFile } from 'node:child_process'; import { promisify } from 'node:util'; import { createHash } from 'node:crypto'; import os from 'node:os'; import path from 'node:path'; import fs from 'node:fs/promises'
-import { getKv, setKv } from './db.js'; import { getItem, Invalid } from './items.js'
-const run = promisify(execFile)
+import { createHash } from 'node:crypto'; import os from 'node:os'; import path from 'node:path'; import fs from 'node:fs/promises'
+import { getKv, setKv } from './db.js'; import { getItem, Invalid } from './items.js'; import { toJpeg } from './images.js'
 const PROMPT = names => `Image 1 is a photo of a real adult. The other images are their own clothes, in this order: ${names.join('; ')}.
 Show the same person wearing exactly those clothes, full length, standing naturally and facing the camera, against a plain pale grey background with soft daylight.
 Keep their face, hair, skin tone, age, height and body shape exactly as in image 1. Do not slim, smooth or beautify them. Match each garment's colour, pattern, logo, length and fit to its photo. Anything they need that is not supplied stays as it is in image 1. Always fully clothed. No text, no extra people, no added accessories.`
@@ -17,7 +16,7 @@ export async function tryOn(db, images, itemIds, deps) {
     try {
       await deps.makeImage({ prompt: PROMPT(have.map(i => `${i.name} (${i.type})`)), images: [me.photo, ...files].map(f => path.join(images, f)), out: tmp })
       if (getKv(db, 'person')?.photo !== me.photo) throw new Invalid('Your photo changed while the picture was being made. Try again.')
-      await run('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '88', tmp, '--out', path.join(images, file)])
+      await toJpeg(tmp, path.join(images, file))
       if (getKv(db, 'person')?.photo !== me.photo) { await fs.rm(path.join(images, file), { force: true }); throw new Invalid('Your photo changed while the picture was being made. Try again.') }
       setKv(db, 'tries', [{ key, file }, ...getKv(db, 'tries', []).filter(t => t.key !== key)]) // straight after the check, so a removal cannot slip between
     } finally { await fs.rm(tmp, { force: true }) }

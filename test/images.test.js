@@ -3,11 +3,22 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import { savePhoto } from '../src/images.js'; import { safeGet, isPublic, productDetails, safeLookup } from '../src/fetchlink.js'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'closet-t-'))
 const dim = f => execFileSync('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', '-g', 'hasAlpha', f]).toString()
-test('a rotated HEIC comes out upright and cut out', async () => {
+const MAC = process.platform === 'darwin'
+test('a rotated HEIC comes out upright and cut out', { skip: !MAC && 'draws its photo with Swift' }, async () => {
   execFileSync('swift', [new URL('./heic.swift', import.meta.url).pathname, path.join(dir, 'in.heic')])
   const r = await savePhoto(fs.readFileSync(path.join(dir, 'in.heic')), dir)
   assert.match(dim(path.join(dir, r.photo)), /pixelWidth: 600\n\s*pixelHeight: 800/)
   assert.ok(r.ok); assert.match(dim(path.join(dir, r.cutout)), /hasAlpha: yes/)
+})
+test('Linux: a sideways photo comes out upright, cut out, with small copies', { skip: MAC }, async () => {
+  const { default: sharp } = await import('../portable/node_modules/sharp/dist/index.mjs'), side = await sharp(new URL('./shirt.png', import.meta.url).pathname.replace(/^\/(\w:)/, '$1')).resize(800, 600, { fit: 'contain', background: '#ddd' }).flatten().withMetadata({ orientation: 6 }).jpeg().toBuffer()
+  const r = await savePhoto(side, dir), size = async f => { const m = await sharp(fs.readFileSync(path.join(dir, f))).metadata(); return [m.width, m.height, m.hasAlpha] }
+  assert.ok(r.ok); assert.deepEqual(await size(r.photo), [600, 800, false]); assert.equal((await size(r.cutout))[2], true); for (const f of [r.photo, r.cutout]) assert.ok(fs.existsSync(path.join(dir, f.replace(/\.(\w+)$/, '.t.$1'))))
+})
+test('secrets come back the same, are private to this user, and can be dropped', { skip: MAC }, async () => {
+  process.env.CLOSET_DATA = path.join(dir, 'sec'); const { readSecret, writeSecret, dropSecret } = await import('../src/keychain.js'), f = path.join(dir, 'sec/secrets/closet-test')
+  await writeSecret('closet-test', { a: 'k\u00e9y-123' }); assert.deepEqual(await readSecret('closet-test'), { a: 'k\u00e9y-123' }); assert.equal(fs.statSync(f).mode & 0o777, 0o600)
+  await dropSecret('closet-test'); assert.equal(await readSecret('closet-test'), null); await assert.rejects(writeSecret('../x', 1))
 })
 test('not an image is refused', () => assert.rejects(savePhoto(Buffer.from('hello'), dir), /not a photo/))
 test('private addresses refused', async () => {

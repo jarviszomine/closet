@@ -1,4 +1,4 @@
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'
+import http from 'node:http'; import os from 'node:os'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'
 import { getKv, setKv, bump } from './db.js'
 import * as I from './items.js'; import { savePhoto } from './images.js'; import { fetchLink, safeGet } from './fetchlink.js'
 import { ask, tagItem, AiUnavailable } from './ai.js'; import * as P from './providers.js'; import { connection, connections, stylist, drawer, forgetKeys } from './connect.js'; import { openStore } from './profiles.js'; import { tryOn, clearTries } from './tryon.js'; import { localDate, learnOccasion, KINDS, addDays } from './calendar.js'
@@ -106,10 +106,12 @@ function profileApi({ id: pid, db, dir, store, base, deps, notifyFn, publicKey, 
   }
   return { api, images, stop: conn.stop }
 }
+/** This computer's own addresses, for opening Closet by IP on the home network. Looked up each time, because a router can change them. */
+export const lanHosts = port => [...Object.values(os.networkInterfaces()).flat().filter(a => a.family === 'IPv4' && !a.internal).map(a => a.address), os.hostname().toLowerCase(), os.hostname().toLowerCase() + '.local'].map(h => `${h}:${port}`)
 export function createApp({ store, deps, hosts, notifyFn = notify, publicKey = async () => (await vapid()).publicKey, backups = [] }) {
-  const apis = new Map(), leaving = new Set(), busy = new Map(), here = id => { if (leaving.has(id)) throw Object.assign(new I.Invalid('That profile is not on this Mac.'), { code: 410 }) }
+  const apis = new Map(), leaving = new Set(), busy = new Map(), here = id => { if (leaving.has(id)) throw Object.assign(new I.Invalid('That profile is not on this computer.'), { code: 410 }) }
   const guarded = id => Object.assign(Object.create(deps), { saveKey: async (...a) => { here(id); return deps.saveKey(...a) }, saveCalendarLinks: async (...a) => { here(id); return deps.saveCalendarLinks(...a) } })
-  const person = id => { here(Number(id)); const p = store.open(Number(id)); if (!p) throw Object.assign(new I.Invalid('That profile is not on this Mac.'), { code: 410 }); if (!apis.has(p.id)) apis.set(p.id, profileApi({ ...p, store, base: guarded(p.id), deps: scoped(guarded(p.id), p), notifyFn, publicKey, backups })); return apis.get(p.id) }
+  const person = id => { here(Number(id)); const p = store.open(Number(id)); if (!p) throw Object.assign(new I.Invalid('That profile is not on this computer.'), { code: 410 }); if (!apis.has(p.id)) apis.set(p.id, profileApi({ ...p, store, base: guarded(p.id), deps: scoped(guarded(p.id), p), notifyFn, publicKey, backups })); return apis.get(p.id) }
   async function remove(id, name) {
     const a = person(id), p = store.list().find(x => x.id === id); if (String(name || '').trim().toLowerCase() !== p.name.toLowerCase()) throw new I.Invalid(`Type ${p.name} to delete this profile.`)
     leaving.add(id)
@@ -140,7 +142,7 @@ export function createApp({ store, deps, hosts, notifyFn = notify, publicKey = a
       const url = new URL(req.url, 'http://x')
       if (url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET') { const o = req.headers.origin; if (req.headers['x-closet'] !== '1' || (o && !hosts().includes(o.replace(/^https?:\/\//, '')))) return send(403, { error: 'This request did not come from the closet app.' }) }
-        return send(200, await api(req, url, /^(localhost|127\.0\.0\.1):/.test(host) && !req.headers['x-forwarded-for'] && !req.headers['tailscale-user-login']))
+        return send(200, await api(req, url, /^(::1|(::ffff:)?127\..*)$/.test(req.socket.remoteAddress || '') && /^(localhost|127\.0\.0\.1):/.test(host) && !req.headers['x-forwarded-for'] && !req.headers['tailscale-user-login']))
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, { error: 'Not allowed.' })
       const p = decodeURIComponent(url.pathname)
@@ -150,8 +152,8 @@ export function createApp({ store, deps, hosts, notifyFn = notify, publicKey = a
       if (e instanceof URIError) return send(400, { error: 'That address is not valid.' })
       if (e instanceof I.Invalid) return send(e.code || 400, { error: e.message })
       if (e instanceof AiUnavailable) return send(503, { error: e.reason })
-      if (/database is not open/.test(e.message)) return send(410, { error: 'That profile is not on this Mac.' })
-      console.error(new Date().toISOString(), req.method, req.url.split('?')[0], e.stack?.split('\n').slice(0, 4).join(' | ')); send(500, { error: 'Something went wrong on the Mac. Try again.' })
+      if (/database is not open/.test(e.message)) return send(410, { error: 'That profile is not on this computer.' })
+      console.error(new Date().toISOString(), req.method, req.url.split('?')[0], e.stack?.split('\n').slice(0, 4).join(' | ')); send(500, { error: 'Something went wrong on the computer. Try again.' })
     }
   })
 }
@@ -183,8 +185,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.umask(0o077)
   const dataDir = process.env.CLOSET_DATA || path.join(ROOT, 'data'), port = Number(process.env.PORT || 8841)
   const store = openStore(dataDir, process.env.CLOSET_DATA ? {} : { legacyTag: '' }), deps = liveDeps(store.meta().tag), line = f => { try { return fs.readFileSync(path.join(ROOT, 'deploy', f), 'utf8').trim() } catch { return '' } }, second = line('backup-copy.txt') // optional: a drive for a second copy
-  const hosts = () => { const h = line('host.txt'); return [`127.0.0.1:${port}`, `localhost:${port}`, ...(h ? [h] : [])] }
+  const lan = process.env.CLOSET_LAN === '1', hosts = () => { const h = line('host.txt'); return [...(lan ? lanHosts(port) : []), `127.0.0.1:${port}`, `localhost:${port}`, ...(h ? [h] : [])] }
   for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { P.killEverything(); process.exit(0) })
-  createApp({ store, deps, hosts, backups: [path.join(ROOT, 'backups'), ...(second ? [path.join(second, 'closet-backup')] : [])] }).listen(port, '127.0.0.1', () => console.log('Closet on http://127.0.0.1:' + port))
+  createApp({ store, deps, hosts, backups: [path.join(ROOT, 'backups'), ...(second ? [path.join(second, 'closet-backup')] : [])] }).listen(port, lan ? '0.0.0.0' : '127.0.0.1', () => console.log('Closet on http://127.0.0.1:' + port + (lan ? ', and open to this network' : '')))
   if (!process.env.CLOSET_NO_JOBS) { let busy = false; const run = async () => { if (busy) return; busy = true; try { const all = store.list(); for (const { id, name } of all) try { const p = store.open(id); await tick(p.db, p.dir, scoped(deps, p), { who: { id, name: all.length > 1 ? name : '' } }) } catch (e) { console.error(new Date().toISOString(), 'job', id, e.message) } if (store.meta().last) await backupTick(store, dataDir, path.join(ROOT, 'backups'), Date.now(), second || null).catch(e => console.error(new Date().toISOString(), 'backup', e.message)) } finally { busy = false } }; run(); setInterval(run, 30000) }
 }
