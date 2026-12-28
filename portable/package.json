@@ -1,0 +1,14 @@
+{
+  "name": "closet-portable",
+  "private": true,
+  "type": "module",
+  "description": "Photo tools for Closet on Linux. A Mac uses its own instead.",
+  "dependencies": {
+    "heic-decode": "2.1.0",
+    "onnxruntime-node": "1.22.0",
+    "sharp": "0.35.6"
+  },
+  "overrides": {
+    "adm-zip": "0.7.2"
+  }
+}

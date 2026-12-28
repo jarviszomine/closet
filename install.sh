@@ -1,9 +1,10 @@
 #!/bin/bash
-# Installs Closet on this Mac and starts it whenever you log in.
+# Installs Closet on this Mac, Ubuntu computer or Raspberry Pi, and starts it by itself. On Windows, run it inside WSL.
 #   ./install.sh            install or update
 #   ./install.sh --remove   stop it and remove the login item (your clothes and photos stay in data/)
 set -euo pipefail
-cd "$(dirname "$0")"; HERE=$(pwd -P); OLD=$(grep -lF "<string>$HERE/src/server.js</string>" "$HOME/Library/LaunchAgents/"*.plist 2>/dev/null | head -1 || true) # already installed from this folder
+cd "$(dirname "$0")"; [ "$(uname)" != Linux ] || exec bash deploy/install-linux.sh "$@"
+HERE=$(pwd -P); OLD=$(grep -lF "<string>$HERE/src/server.js</string>" "$HOME/Library/LaunchAgents/"*.plist 2>/dev/null | head -1 || true) # already installed from this folder
 LABEL=${CLOSET_LABEL:-$([ -n "$OLD" ] && basename "$OLD" .plist || echo app.closet)}; PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"; WAS=$([ -n "$OLD" ] && plutil -extract EnvironmentVariables.PORT raw -o - "$OLD" 2>/dev/null | grep -E '^[0-9]+$' || true); PORT=${CLOSET_PORT:-${WAS:-8841}}; URL=http://localhost:$PORT
 stop() { launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true; }
 if [ "${1:-}" = "--remove" ]; then
@@ -11,7 +12,7 @@ if [ "${1:-}" = "--remove" ]; then
   stop; rm -f "$PLIST"; echo "Closet is stopped. Your data is still in $HERE/data."; exit
 fi
 
-[ "$(uname)" = Darwin ] || { echo "Closet needs a Mac."; exit 1; }
+[ "$(uname)" = Darwin ] || { echo "Closet needs a Mac or Linux. On Windows, run this inside WSL."; exit 1; }
 [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || { echo "Closet needs macOS 14 or newer, for removing photo backgrounds."; exit 1; }
 NODE=$(command -v node || true); [ -n "$NODE" ] || { echo "Install Node.js 24 or newer from https://nodejs.org, then run this again."; exit 1; }
 [ "$("$NODE" -p 'process.versions.node.split(".")[0]')" -ge 24 ] || { echo "Closet needs Node.js 24 or newer. You have $("$NODE" -v). Update it from https://nodejs.org, then run this again."; exit 1; }

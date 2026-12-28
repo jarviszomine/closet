@@ -14,7 +14,7 @@ export function connections(p, deps, changed) {
   const add = (who, l) => { setKv(db, 'links', { ...links(db), [who]: l }); if (!stylist(db)) setKv(db, 'ai', who); changed() }
   const known = b => { if (!Object.hasOwn(NAMES, b.provider ?? '')) throw new Invalid('That AI cannot be connected.'); return b.provider }, linked = b => { const w = known(b); if (!links(db)[w]) throw new Invalid(`${NAMES[w]} is not connected.`); return w }
   // The Mac's own accounts can be chosen only while sitting at the Mac, so nobody on the network can spend them.
-  const atMac = c => { if (!c.local) throw new Invalid('To use the account signed in on the Mac, open Closet on the Mac itself.') }
+  const atMac = c => { if (!c.local) throw new Invalid('To use the account signed in on the computer, open Closet on the computer itself.') }
   const view = async (_, c = {}) => { const [mac, claude] = c.local ? await Promise.all([deps.codexReady(deps.macCodexHome()), deps.claudeReady()]) : [false, false], l = links(db), d = drawer(db); return { ai: stylist(db), draws: d, drawsName: d && NAMES[d], links: Object.keys(l), how: l.chatgpt?.how, noPictures: KEYED.filter(k => l[k] && !l[k].image), local: !!c.local, mac, claude, login: login && { state: login.state === 'done' ? 'waiting' : login.state, url: login.url, code: login.code } } }
   return { stop: () => login?.stop(), routes: {
     'GET ai': view,
@@ -28,8 +28,8 @@ export function connections(p, deps, changed) {
       for (let n = 0; n < 60 && l.state === 'starting'; n++) await new Promise(r => setTimeout(r, 250)); if (!['waiting', 'done'].includes(l.state)) { l.stop(); throw new Invalid('ChatGPT sign-in could not start. Try again shortly.') } return view(b, c)
     },
     'POST ai/chatgpt/cancel': async (b, c) => { login?.stop(); login = null; return view(b, c) },
-    'POST ai/chatgpt/mac': async (b, c) => { atMac(c); if (!await deps.codexReady(deps.macCodexHome())) throw new Invalid('This Mac is not signed in to ChatGPT in Codex.'); login?.stop(); login = null; add('chatgpt', { how: 'mac' }); return view(b, c) },
-    'POST ai/claude': async (b, c) => { atMac(c); if (!await deps.claudeReady()) throw new Invalid('Claude is not signed in on the Mac yet.'); add('claude', {}); return view(b, c) },
+    'POST ai/chatgpt/mac': async (b, c) => { atMac(c); if (!await deps.codexReady(deps.macCodexHome())) throw new Invalid('This computer is not signed in to ChatGPT in Codex.'); login?.stop(); login = null; add('chatgpt', { how: 'mac' }); return view(b, c) },
+    'POST ai/claude': async (b, c) => { atMac(c); if (!await deps.claudeReady()) throw new Invalid('Claude is not signed in on the computer yet.'); add('claude', {}); return view(b, c) },
     'POST ai/use': async (b, c) => { setKv(db, 'ai', linked(b)); changed(); return view(b, c) },
     'POST ai/test': async b => { const who = linked(b); await deps.ask(PROBE, await connection(p, who, deps)); return { ok: true } },
     'POST ai/remove': async (b, c) => { const who = linked(b), { [who]: old, ...rest } = links(db); if (KEYED.includes(who)) await deps.dropKey(id, who); if (old.how === 'own') { await deps.codexLogout(home); await fs.rm(home, { recursive: true, force: true }) } setKv(db, 'links', rest); if (getKv(db, 'ai') === who) setKv(db, 'ai', Object.keys(rest)[0] || null); return view(b, c) },

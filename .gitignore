@@ -6,3 +6,4 @@ bin/cutout
 deploy/host.txt
 deploy/backup-copy.txt
 private/
+portable/model.onnx*
